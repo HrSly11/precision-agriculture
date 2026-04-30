@@ -1,0 +1,107 @@
+{
+  "name": "Climate Data Ingestion",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.openweathermap.org/data/2.5/weather",
+        "method": "GET",
+        "queryParameters": {
+          "parameters": [
+            {"name": "lat", "value": "=-workflow.data.fincaLatitud"},
+            {"name": "lon", "value": "=-workflow.data.fincaLongitud"},
+            {"name": "appid", "value": "=-$env.WEATHER_API_KEY"},
+            {"name": "units", "value": "metric"}
+          ]
+        }
+      },
+      "id": "http-request-weather",
+      "name": "Get Weather Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const weather = $input.first().json;\n\nconst transformed = {\n  temperatura: weather.main.temp,\n  humedad: weather.main.humidity,\n  presion: weather.main.pressure,\n  velocidadViento: weather.wind.speed,\n  descripcion: weather.weather[0].description,\n  timestamp: new Date().toISOString()\n};\n\nreturn { json: transformed };"
+      },
+      "id": "transform-data",
+      "name": "Transform Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "datos_climaticos",
+        "columns": "finca_id,timestamp,temperatura_c,humedad_relativa,velocidad_viento_kmh,fuente",
+        "values": "='-workflow.data.fincaId' || '=-workflow.data.fincaId', NOW(), '{{$json.temperatura}}', '{{$json.humedad}}', '{{$json.velocidadViento}}', 'OpenWeatherMap'"
+      },
+      "id": "postgresql-insert",
+      "name": "Insert to PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "url": "=http://backend:3000/api/workflows/webhook",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {"name": "type", "value": "climate_data"},
+            {"name": "fincaId", "value": "=-workflow.data.fincaId"},
+            {"name": "weather", "value": "={{$json}}"}
+          ]
+        }
+      },
+      "id": "notify-backend",
+      "name": "Notify Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [{"node": "Get Weather Data", "type": "main"}]
+      ]
+    },
+    "Get Weather Data": {
+      "main": [
+        [{"node": "Transform Data", "type": "main"}]
+      ]
+    },
+    "Transform Data": {
+      "main": [
+        [{"node": "Insert to PostgreSQL", "type": "main"}]
+      ]
+    },
+    "Insert to PostgreSQL": {
+      "main": [
+        [{"node": "Notify Backend", "type": "main"}]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

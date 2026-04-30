@@ -1,0 +1,299 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Usuario {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  passwordHash      String   @map("password_hash")
+  nombre            String
+  apellidos         String?
+  telefono          String?
+  activo            Boolean  @default(true)
+  fechaCreacion     DateTime @default(now()) @map("fecha_creacion")
+  fechaActualizacion DateTime @updatedAt @map("fecha_actualizacion")
+
+  fincas            Finca[]
+  reportes          Reporte[]
+  alertas           Alerta[]
+  workflowEjecucions WorkflowEjecucion[]
+  usuarioRoles      UsuarioRol[]
+
+  @@map("usuarios")
+}
+
+model Rol {
+  id          String   @id @default(uuid())
+  nombre      String   @unique
+  descripcion String?
+  fechaCreacion DateTime @default(now()) @map("fecha_creacion")
+
+  usuarioRoles UsuarioRol[]
+  permisos     RolPermiso[]
+
+  @@map("roles")
+}
+
+model Permiso {
+  id     String @id @default(uuid())
+  nombre String @unique @map("nombre")
+
+  rolPermisos RolPermiso[]
+  @@map("permisos")
+}
+
+model UsuarioRol {
+  usuarioId    String @map("usuario_id")
+  rolId        String @map("rol_id")
+  fechaAsignacion DateTime @default(now()) @map("fecha_asignacion")
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  rol     Rol     @relation(fields: [rolId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, rolId])
+  @@map("usuario_roles")
+}
+
+model RolPermiso {
+  rolId      String @map("rol_id")
+  permisoId  String @map("permiso_id")
+
+  rol     Rol     @relation(fields: [rolId], references: [id], onDelete: Cascade)
+  permiso Permiso @relation(fields: [permisoId], references: [id], onDelete: Cascade)
+
+  @@id([rolId, permisoId])
+  @@map("rol_permisos")
+}
+
+model Finca {
+  id                   String   @id @default(uuid())
+  nombre               String
+  ubicacion            String?
+  latitud              Decimal? @db.Decimal(10, 8)
+  longitud             Decimal? @db.Decimal(11, 8)
+  areaTotalHectareas   Decimal? @map("area_total_hectareas")
+  usuarioPropietarioId String   @map("usuario_propietario_id")
+  fechaCreacion        DateTime @default(now()) @map("fecha_creacion")
+  fechaActualizacion   DateTime @updatedAt @map("fecha_actualizacion")
+
+  usuario   Usuario     @relation(fields: [usuarioPropietarioId], references: [id])
+  lotes     Lote[]
+  temporadas Temporada[]
+  datosClimaticos DatosClimaticos[]
+
+  @@unique([nombre, usuarioPropietarioId])
+  @@map("fincas")
+}
+
+model Lote {
+  id               String    @id @default(uuid())
+  fincaId          String    @map("finca_id")
+  nombre           String
+  numeroLote       Int       @map("numero_lote")
+  areaHectareas    Decimal?  @map("area_hectareas")
+  tipoSuelo        String?   @map("tipo_suelo")
+  phSuelo          Decimal?  @map("ph_suelo")
+  fechaCreacion    DateTime  @default(now()) @map("fecha_creacion")
+
+  finca        Finca         @relation(fields: [fincaId], references: [id], onDelete: Cascade)
+  cultivos     CultivoLote[]
+  sensores     Sensor[]
+  eventosRiego EventoRiego[]
+  alertas      Alerta[]
+
+  @@unique([fincaId, numeroLote])
+  @@map("lotes")
+}
+
+model Cultivo {
+  id                       String    @id @default(uuid())
+  nombre                   String    @unique
+  variedad                 String?
+  duracionCrecimientoDias  Int?      @map("duracion_crecimiento_dias")
+  requerimientosHidricosMm Decimal?  @map("requerimientos_hidricos_mm")
+  temperaturaOptimaMin     Decimal?  @map("temperatura_optima_min")
+  temperaturaOptimaMax     Decimal?  @map("temperatura_optima_max")
+  fechaCreacion            DateTime  @default(now()) @map("fecha_creacion")
+
+  cultivoLotes CultivoLote[]
+
+  @@map("cultivos")
+}
+
+model Temporada {
+  id          String    @id @default(uuid())
+  fincaId     String    @map("finca_id")
+  nombre      String
+  fechaInicio DateTime  @map("fecha_inicio")
+  fechaFin    DateTime? @map("fecha_fin")
+  estado      String    @default("activa")
+
+  finca        Finca         @relation(fields: [fincaId], references: [id], onDelete: Cascade)
+  cultivoLotes CultivoLote[]
+
+  @@map("temporadas")
+}
+
+model CultivoLote {
+  id                   String    @id @default(uuid())
+  loteId               String    @map("lote_id")
+  cultivoId            String    @map("cultivo_id")
+  temporadaId          String    @map("temporada_id")
+  fechaSiembra         DateTime? @map("fecha_siembra")
+  fechaCosecha         DateTime? @map("fecha_cosecha")
+  fechaCosechaPrevista DateTime? @map("fecha_cosecha_prevista")
+  rendimientoEsperadoKg Decimal? @map("rendimiento_esperado_kg")
+  rendimientoRealKg    Decimal?  @map("rendimiento_real_kg")
+  estado               String    @default("siembra")
+  fechaCreacion        DateTime  @default(now()) @map("fecha_creacion")
+
+  lote              Lote              @relation(fields: [loteId], references: [id], onDelete: Cascade)
+  cultivo           Cultivo           @relation(fields: [cultivoId], references: [id])
+  temporada         Temporada         @relation(fields: [temporadaId], references: [id])
+  predicciones      PrediccionRendimiento[]
+  alertas           Alerta[]
+
+  @@map("cultivo_lote")
+}
+
+model Sensor {
+  id              String    @id @default(uuid())
+  loteId          String    @map("lote_id")
+  tipo            String
+  modelo          String?
+  ubicacion       String?
+  activo          Boolean   @default(true)
+  fechaInstalacion DateTime? @map("fecha_instalacion")
+  fechaCreacion   DateTime  @default(now()) @map("fecha_creacion")
+
+  lote     Lote           @relation(fields: [loteId], references: [id], onDelete: Cascade)
+  lecturas LecturaSensor[]
+
+  @@unique([loteId, tipo])
+  @@map("sensores")
+}
+
+model LecturaSensor {
+  id        String   @id @default(uuid())
+  sensorId  String   @map("sensor_id")
+  timestamp DateTime @default(now())
+  valor     Decimal
+  unidad    String?
+  calidad   String?
+
+  sensor Sensor @relation(fields: [sensorId], references: [id], onDelete: Cascade)
+
+  @@index([sensorId, timestamp(sort: Desc)])
+  @@map("lectura_sensor")
+}
+
+model EventoRiego {
+  id                String    @id @default(uuid())
+  loteId            String    @map("lote_id")
+  fechaHoraInicio   DateTime  @map("fecha_hora_inicio")
+  fechaHoraFin      DateTime? @map("fecha_hora_fin")
+  cantidadAguaM3    Decimal?  @map("cantidad_agua_m3")
+  metodo            String?
+  observaciones     String?
+  ejecutadoPorId    String?   @map("ejecutado_por")
+  fechaCreacion     DateTime  @default(now()) @map("fecha_creacion")
+
+  lote       Lote     @relation(fields: [loteId], references: [id], onDelete: Cascade)
+  ejecutadoPor Usuario? @relation(fields: [ejecutadoPorId], references: [id])
+
+  @@index([loteId])
+  @@index([fechaHoraInicio])
+  @@map("evento_riego")
+}
+
+model PrediccionRendimiento {
+  id                    String   @id @default(uuid())
+  cultivoLoteId         String   @map("cultivo_lote_id")
+  fechaPrediccion       DateTime @default(now()) @map("fecha_prediccion")
+  rendimientoPrevistoKg Decimal  @map("rendimiento_previsto_kg")
+  confianza             Decimal?
+  modeloUtilizado        String   @map("modelo_utilizado")
+  parametrosEntrada     Json?    @map("parametros_entrada")
+  fechaCreacion         DateTime @default(now()) @map("fecha_creacion")
+
+  cultivoLote CultivoLote @relation(fields: [cultivoLoteId], references: [id])
+
+  @@index([cultivoLoteId])
+  @@map("prediccion_rendimiento")
+}
+
+model Alerta {
+  id             String    @id @default(uuid())
+  loteId         String?   @map("lote_id")
+  cultivoLoteId  String?   @map("cultivo_lote_id")
+  tipo           String
+  nivel          String
+  mensaje        String
+  leida          Boolean   @default(false)
+  fechaCreacion  DateTime  @default(now()) @map("fecha_creacion")
+
+  lote        Lote?        @relation(fields: [loteId], references: [id], onDelete: SetNull)
+  cultivoLote CultivoLote? @relation(fields: [cultivoLoteId], references: [id], onDelete: SetNull)
+  usuario     Usuario?     @relation(fields: [usuarioId], references: [id])
+  usuarioId   String?      @map("usuario_id")
+
+  @@index([loteId])
+  @@index([tipo])
+  @@map("alertas")
+}
+
+model Reporte {
+  id        String   @id @default(uuid())
+  usuarioId String   @map("usuario_id")
+  tipo      String
+  titulo    String
+  parametros Json?   @map("parametros")
+  contenido Bytes?   @map("contenido")
+  formato   String   @default("pdf")
+  fechaCreacion DateTime @default(now()) @map("fecha_creacion")
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id])
+
+  @@index([usuarioId])
+  @@index([tipo])
+  @@map("reportes")
+}
+
+model WorkflowEjecucion {
+  id          String    @id @default(uuid())
+  usuarioId   String?   @map("usuario_id")
+  workflowId  String    @map("workflow_id")
+  nombre      String?
+  startedAt   DateTime  @default(now()) @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+  estado      String    @default("running")
+  resultado   Json?
+
+  usuario Usuario? @relation(fields: [usuarioId], references: [id])
+
+  @@index([usuarioId])
+  @@map("workflow_ejecucion")
+}
+
+model DatosClimaticos {
+  id                 String    @id @default(uuid())
+  fincaId            String    @map("finca_id")
+  timestamp          DateTime
+  temperaturaC       Decimal?  @map("temperatura_c")
+  humedadRelativa    Decimal?  @map("humedad_relativa")
+  precipitacionMm    Decimal?  @map("precipitacion_mm")
+  velocidadVientoKmh Decimal?  @map("velocidad_viento_kmh")
+  radiacionSolarWm2  Decimal?  @map("radiacion_solar_wm2")
+  fuente             String?
+  fechaCreacion      DateTime  @default(now()) @map("fecha_creacion")
+
+  finca Finca @relation(fields: [fincaId], references: [id])
+
+  @@index([fincaId, timestamp(sort: Desc)])
+  @@map("datos_climaticos")
+}

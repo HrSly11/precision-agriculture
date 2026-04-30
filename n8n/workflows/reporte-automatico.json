@@ -1,0 +1,152 @@
+{
+  "name": "Automatic Report Generation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "cron": [
+            {
+              "field": "week",
+              "dates": [{"mode": "on", "day": "monday"}],
+              "triggerAt": "08:00"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Weekly Monday 8am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT f.id, f.nombre, f.usuario_propietario_id\nFROM fincas f\nWHERE f.usuario_propietario_id IS NOT NULL"
+      },
+      "id": "query-farms",
+      "name": "Get User Farms",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT DATE(e.fecha_hora_inicio) as fecha, COUNT(*) as num_riegos, SUM(e.cantidad_agua_m3) as total_agua\nFROM evento_riego e\nWHERE e.lote_id IN (SELECT id FROM lotes WHERE finca_id = '-workflow.data.farmId')\nAND e.fecha_hora_inicio >= CURRENT_DATE - INTERVAL '7 days'\nGROUP BY DATE(e.fecha_hora_inicio)\nORDER BY fecha DESC"
+      },
+      "id": "query-irrigation-data",
+      "name": "Query Weekly Irrigation",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT cl.cultivo_id, c.nombre, COUNT(*) as conteo\nFROM cultivo_lote cl\nJOIN cultivos c ON cl.cultivo_id = c.id\nWHERE cl.temporada_id IN (SELECT id FROM temporadas WHERE finca_id = '-workflow.data.farmId' AND estado = 'activa')\nGROUP BY cl.cultivo_id, c.nombre"
+      },
+      "id": "query-crops-summary",
+      "name": "Query Crops Summary",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const irrigation = $input.item(0).json;\nconst crops = $input.item(1).json;\n\nconst reportData = {\n  titulo: 'Reporte Semanal de Operaciones',\n  fecha_generacion: new Date().toISOString(),\n  periodo: 'ultimos 7 dias',\n  resumen_riego: irrigation,\n  resumen_cultivos: crops\n};\n\nreturn { json: reportData };"
+      },
+      "id": "compile-report",
+      "name": "Compile Report Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "url": "=http://backend:3000/api/reports/generate/efficiency",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {"name": "farmId", "value": "=-workflow.data.farmId"},
+            {"name": "startDate", "value": "=CURRENT_DATE - INTERVAL '7 days'"},
+            {"name": "endDate", "value": "=CURRENT_DATE"}
+          ]
+        }
+      },
+      "id": "generate-pdf",
+      "name": "Generate PDF Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "to": "=-workflow.data.userEmail",
+        "subject": "Reporte Semanal de Operaciones Agrícolas",
+        "body": "=Su reporte semanal ha sido generado. Puede descargarlo desde el panel de reportes.",
+        "attachments": ["={{$json.contenido}}"]
+      },
+      "id": "send-email",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.email",
+      "typeVersion": 1,
+      "position": [1300, 300]
+    },
+    {
+      "parameters": {
+        "url": "=http://backend:3000/api/workflows/webhook",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {"name": "type", "value": "report_generated"},
+            {"name": "reportId", "value": "={{$json.id}}"},
+            {"name": "userId", "value": "=-workflow.data.userId"}
+          ]
+        }
+      },
+      "id": "notify-backend",
+      "name": "Notify Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1500, 300]
+    }
+  ],
+  "connections": {
+    "Weekly Monday 8am": {
+      "main": [
+        [{"node": "Get User Farms", "type": "main"}]
+      ]
+    },
+    "Get User Farms": {
+      "main": [
+        [{"node": "Query Weekly Irrigation", "type": "main"}]
+      ]
+    },
+    "Query Weekly Irrigation": {
+      "main": [
+        [{"node": "Query Crops Summary", "type": "main"}]
+      ]
+    },
+    "Query Crops Summary": {
+      "main": [
+        [{"node": "Compile Report Data", "type": "main"}]
+      ]
+    },
+    "Compile Report Data": {
+      "main": [
+        [{"node": "Generate PDF Report", "type": "main"}]
+      ]
+    },
+    "Generate PDF Report": {
+      "main": [
+        [{"node": "Send Email", "type": "main"}]
+      ]
+    },
+    "Send Email": {
+      "main": [
+        [{"node": "Notify Backend", "type": "main"}]
+      ]
+    }
+  }
+}

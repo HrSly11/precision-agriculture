@@ -1,0 +1,121 @@
+{
+  "name": "Yield Prediction Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "cron": [
+            {
+              "field": "month",
+              "dates": [
+                {"mode": "every", "value": 1}
+              ],
+              "triggerAt": "08:00"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Monthly Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT cl.id, cl.lote_id, c.nombre as cultivo_nombre, l.nombre as lote_nombre\nFROM cultivo_lote cl\nJOIN cultivos c ON cl.cultivo_id = c.id\nJOIN lotes l ON cl.lote_id = l.id\nJOIN fincas f ON l.finca_id = f.id\nWHERE cl.estado IN ('crecimiento', 'siembra')\nAND f.usuario_propietario_id = '-workflow.data.userId'"
+      },
+      "id": "query-cultivos",
+      "name": "Query Active Crops",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cultivos = $input.all();\n\nconst results = [];\nfor (const item of cultivos) {\n  const data = item.json;\n  results.push({\n    cultivo_lote_id: data.id,\n    features: {\n      temperatura: [20, 25, 30],\n      humedad: [60, 70, 80],\n      precipitacion: [0, 5, 10],\n      dias_crecimiento: Math.floor((new Date() - new Date(data.fecha_siembra)) / (1000 * 60 * 60 * 24))\n    }\n  });\n}\n\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "prepare-features",
+      "name": "Prepare Features",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://ml-service:8000/api/v1/predict/yield",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {"name": "cultivo_lote_id", "value": "={{$json.cultivo_lote_id}}"},
+            {"name": "features", "value": "={{$json.features}}"}
+          ]
+        }
+      },
+      "id": "call-ml-api",
+      "name": "Call ML API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "prediccion_rendimiento",
+        "columns": "cultivo_lote_id,rendimiento_previsto_kg,confianza,modelo_utilizado,fecha_prediccion",
+        "values": "='={{$json.cultivo_lote_id}}', '{{$json.rendimiento_previsto_kg}}', '{{$json.confianza}}', '{{$json.modelo}}', NOW()"
+      },
+      "id": "save-prediction",
+      "name": "Save Prediction",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "url": "=http://backend:3000/api/workflows/webhook",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {"name": "type", "value": "prediction_complete"},
+            {"name": "cultivoLoteId", "value": "={{$json.cultivo_lote_id}}"},
+            {"name": "prediction", "value": "={{$json}}"}
+          ]
+        }
+      },
+      "id": "notify-backend",
+      "name": "Notify Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1100, 300]
+    }
+  ],
+  "connections": {
+    "Monthly Trigger": {
+      "main": [
+        [{"node": "Query Active Crops", "type": "main"}]
+      ]
+    },
+    "Query Active Crops": {
+      "main": [
+        [{"node": "Prepare Features", "type": "main"}]
+      ]
+    },
+    "Prepare Features": {
+      "main": [
+        [{"node": "Call ML API", "type": "main"}]
+      ]
+    },
+    "Call ML API": {
+      "main": [
+        [{"node": "Save Prediction", "type": "main"}]
+      ]
+    },
+    "Save Prediction": {
+      "main": [
+        [{"node": "Notify Backend", "type": "main"}]
+      ]
+    }
+  }
+}
